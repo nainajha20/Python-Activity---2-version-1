@@ -1,0 +1,29 @@
+PASS — Website JavaScript parses and initializes against a minimal DOM
+PASS — All statically referenced UI IDs exist
+PASS — Sample expense total and balance calculations
+PASS — Correct sample settlement transfers
+PASS — Non-beneficiary is excluded
+PASS — Payer need not be beneficiary
+PASS — Zero expense has no balance effect
+PASS — Duplicate expense ID rejected case-insensitively
+PASS — Editing an existing ID is allowed
+PASS — Missing or duplicate beneficiaries rejected
+PASS — Unregistered payer and beneficiary rejected
+PASS — Invalid and negative amounts rejected
+PASS — Valid decimal input converts to integer paise
+PASS — Rounding preserves exact paise and is deterministic
+PASS — Empty trip and no-expense participants
+PASS — CSV contains totals, beneficiaries, and paid status
+PASS — Printable summary includes complete trip
+PASS — HTML escaping prevents injected markup in printable report
+PASS — 500 generated scenarios preserve totals and settle all net balances
+PASS — Weighted split 2:1:1 with leftover paisa
+PASS — Percentage split with fractional remainders
+PASS — Percentages must sum to 100, and all values must be valid
+PASS — Zero unequal expense and large weighted values reconcile exactly
+PASS — Greedy reselects largest remaining balances after every transfer
+PASS — Weighted and percentage expenses integrate into balances and exports
+PASS — 1000 generated mixed-method trips reconcile every paisa and all transfers
+
+26 checks passed (including 1,500 generated scenarios).
+This suite tests logic with a DOM test double; browser interaction results are reported separately.

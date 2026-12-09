@@ -1,0 +1,71 @@
+PASS — Restricted storage warning shown
+PASS — Empty state starts at zero
+PASS — Empty participant name displays error
+PASS — Expense before participants displays error
+PASS — Sample trip total is ₹6,000
+PASS — headerAddExpense brings expense form into view
+PASS — listAddExpense brings expense form into view
+PASS — Green expense submission button is visible and enabled
+PASS — Sample balances correct
+PASS — Sample settlement contains three transfers
+PASS — Mark paid updates outstanding balance
+PASS — Undo paid restores outstanding balance
+PASS — Category filter works
+PASS — Select all selects four participants
+PASS — Select none clears selection
+PASS — Expense search filters records
+PASS — Manual CSV fallback visible
+PASS — CSV exports full trip even while filtered
+PASS — Report text can be selected
+PASS — PDF summary opens a visible preview
+PASS — Print button invokes browser printing
+PASS — Close PDF preview works
+PASS — Printable summary generated
+PASS — Duplicate expense ID rejected, case-insensitively
+PASS — Zero expense accepted without changing balances
+PASS — Payer excluded and odd paise allocated exactly
+PASS — Negative amount rejected
+PASS — No beneficiary rejected
+PASS — Sub-paise amount rejected
+PASS — Cancel expense editing restores add mode
+PASS — Editing expense recalculates totals
+PASS — Cancel delete preserves expense
+PASS — Deleting zero record updates count
+PASS — Referenced participant removal prevented
+PASS — Participant registration works
+PASS — Duplicate participant name rejected
+PASS — Cancel participant editing restores add mode
+PASS — Participant editing works
+PASS — Unused participant removal works
+PASS — 500 generated scenarios conserve paise and settle every balance
+PASS — Cancel reset preserves trip
+PASS — Reset returns to empty trip
+PASS — Cancel replacing sample trip works
+PASS — Confirm replacing sample trip works
+PASS — Cancel change preserves paid marks
+PASS — Confirmed change resets paid marks
+PASS — Mobile layout fits viewport
+PASS — 320px mobile layout fits viewport
+PASS — Actual CSV file download contains trip data
+PASS — Chromium produces printable PDF bytes
+PASS — Weight fields only appear for selected beneficiaries
+PASS — Weighted preview allocates exact total
+PASS — Selected weights preserved while toggling beneficiaries
+PASS — Zero weight rejected without saving
+PASS — Weighted expense saves and excludes payer
+PASS — Form resets to equal split after saving
+PASS — Editing restores weighted fields
+PASS — Incorrect percentage total rejected
+PASS — Percentage preview reconciles to two decimals
+PASS — Edited percentage expense replaces old expense
+PASS — Percentage values restored for editing
+PASS — Largest remainder awarded one paisa correctly
+PASS — Exact reconciliation visible in dashboard
+PASS — PDF includes split modes and rounding rule
+PASS — CSV includes unequal shares and algorithm rules
+PASS — Unequal-share fields fit 320px viewport
+PASS — No uncaught JavaScript errors
+
+67 checks passed.
+
+Environment limitation: normal local HTTP navigation blocked (ERR_BLOCKED_BY_ADMINISTRATOR). Embedded Chromium tests passed; actual browser file URL navigation, real storage persistence across reload, and native print dialog were not verified. Firefox/Safari not independently tested. Actual CSV downloads and PDF rendering passed.

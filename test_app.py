@@ -1,0 +1,143 @@
+"""Browser integration and calculation tests. Requires Python Playwright + Chromium."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from threading import Thread
+from functools import partial
+import csv, io, os
+root=Path(__file__).resolve().parent
+server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(root)))
+Thread(target=server.serve_forever,daemon=True).start()
+url=f'http://127.0.0.1:{server.server_port}/index.html'
+checks=[]
+def check(label,condition):
+    assert condition,label
+    checks.append(label)
+with sync_playwright() as p:
+    browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/usr/bin/chromium'),headless=True,args=['--no-sandbox'])
+    page=browser.new_page(viewport={'width':1366,'height':960},accept_downloads=True)
+    page.set_default_timeout(4000)
+    errors=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.on('dialog',lambda d:d.accept())
+    embedded=os.environ.get('TRIPSPLIT_EMBEDDED')=='1'
+    if embedded:
+        page.set_content((root/'index.html').read_text(encoding='utf-8'))
+        check('Restricted storage warning shown',page.locator('#storageNotice').is_visible())
+    else:
+        page.goto(url)
+    check('Empty state starts at zero',page.locator('#totalStat').inner_text()=='₹0.00')
+    page.click('#personSubmit');check('Empty participant name displays error', 'Enter a participant name' in page.locator('#personError').inner_text());page.click('#expenseSubmit');check('Expense before participants displays error','Add a participant' in page.locator('#expenseError').inner_text());page.click('#demoBtn')
+    check('Sample trip total is ₹6,000',page.locator('#totalStat').inner_text()=='₹6,000.00')
+    for shortcut in ['headerAddExpense','listAddExpense']:
+        page.click('#'+shortcut)
+        check(shortcut+' brings expense form into view',page.locator('#expenseEntry').evaluate('(e)=>{let r=e.getBoundingClientRect();return r.top>=-5 && r.top<innerHeight/2;}'))
+    check('Green expense submission button is visible and enabled',page.locator('#expenseSubmit').is_visible() and page.locator('#expenseSubmit').is_enabled())
+
+    check('Sample balances correct',page.evaluate('TripSplitter.balances(TripSplitter.getState()).map(x=>x.net)')==[260000,-60000,-60000,-140000])
+    check('Sample settlement contains three transfers',page.locator('[data-transfer]').count()==3)
+    page.locator('[data-transfer]').first.click()
+    check('Mark paid updates outstanding balance',page.locator('#outstandingStat').inner_text()=='₹1,200.00')
+    if not embedded:
+        page.reload()
+        check('Saved data and payment status persist after refresh',page.locator('#outstandingStat').inner_text()=='₹1,200.00' and page.locator('#peopleStat').inner_text()=='4')
+    page.locator('[data-transfer]').first.click()
+    check('Undo paid restores outstanding balance',page.locator('#outstandingStat').inner_text()=='₹2,600.00')
+    page.select_option('#categoryFilter','Food');check('Category filter works',page.locator('#visibleCount').inner_text()=='1 record' and 'Lunch' in page.locator('#expenseList').inner_text());page.select_option('#categoryFilter','');page.click('#selectAll');check('Select all selects four participants',page.locator('#benefCount').inner_text()=='4 selected');page.click('#selectNone');check('Select none clears selection',page.locator('#benefCount').inner_text()=='0 selected');page.fill('#expenseSearch','Adventure')
+    check('Expense search filters records',page.locator('#visibleCount').inner_text()=='1 record')
+    if embedded:
+        page.click('#csvBtn')
+        check('Manual CSV fallback visible',page.locator('#reportFallback').is_visible())
+        data=page.locator('#reportText').input_value()
+        check('CSV exports full trip even while filtered',all(x in data for x in ['Hotel booking','Adventure activity','2600.00','Pending']))
+        page.click('#selectReport')
+        check('Report text can be selected',page.evaluate("document.getElementById('reportText').selectionEnd === document.getElementById('reportText').value.length"))
+        page.click('#closeReport')
+    else:
+        with page.expect_download() as d:
+            page.click('#csvBtn')
+        data=Path(d.value.path()).read_text(encoding='utf-8-sig')
+        check('CSV exports full trip even while filtered',all(x in data for x in ['Hotel booking','Adventure activity','2600.00','Pending']))
+        page.click('#closeReport')
+    page.click('#pdfBtn');check('PDF summary opens a visible preview',page.locator('#pdfPreview').is_visible() and 'Adventure activity' in page.locator('#pdfPreviewBody').inner_text());page.evaluate('window.print=()=>{window.__printCalled=true;}');page.click('#printNow');check('Print button invokes browser printing',page.evaluate('window.__printCalled===true'));page.click('#closePdf');check('Close PDF preview works',not page.locator('#pdfPreview').is_visible())
+    check('Printable summary generated', 'Adventure activity' in page.locator('#printReport').inner_html())
+    if not embedded:
+        page.pdf(path=str(root.parent/'trip-splitter-sample-report.pdf'),format='A4',print_background=True)
+        check('Printable PDF generated', (root.parent/'trip-splitter-sample-report.pdf').stat().st_size>1000)
+    page.fill('#expenseSearch','')
+    page.fill('#expenseId','exp001');page.fill('#expenseTitle','Duplicate');page.fill('#expenseAmount','10');page.select_option('#expensePayer','P1');page.locator('#beneficiaries input[value=P2]').check();page.click('#expenseSubmit')
+    check('Duplicate expense ID rejected, case-insensitively','Duplicate expense ID' in page.locator('#expenseError').inner_text() and page.locator('#expenseStat').inner_text()=='3')
+    page.fill('#expenseId','ZERO');page.fill('#expenseTitle','Free activity');page.fill('#expenseAmount','0');page.click('#expenseSubmit')
+    check('Zero expense accepted without changing balances',page.locator('#expenseStat').inner_text()=='4' and page.locator('#totalStat').inner_text()=='₹6,000.00')
+    page.fill('#expenseTitle','Excluded payer');page.fill('#expenseAmount','1.00');page.select_option('#expensePayer','P1');page.locator('#beneficiaries input[value=P2]').check();page.locator('#beneficiaries input[value=P3]').check();page.locator('#beneficiaries input[value=P4]').check();page.click('#expenseSubmit')
+    check('Payer excluded and odd paise allocated exactly',page.evaluate('TripSplitter.balances(TripSplitter.getState()).map(x=>x.net)')==[260100,-60034,-60033,-140033])
+    page.fill('#expenseTitle','Invalid');page.fill('#expenseAmount','-1');page.select_option('#expensePayer','P1');page.locator('#beneficiaries input[value=P1]').check();page.click('#expenseSubmit')
+    check('Negative amount rejected','non-negative' in page.locator('#expenseError').inner_text())
+    page.fill('#expenseAmount','1.00');page.click('#selectNone');page.click('#expenseSubmit')
+    check('No beneficiary rejected','at least one' in page.locator('#expenseError').inner_text())
+    page.fill('#expenseAmount','1.001');page.locator('#beneficiaries input[value=P1]').check();page.click('#expenseSubmit')
+    check('Sub-paise amount rejected','two decimal' in page.locator('#expenseError').inner_text())
+    page.locator('[data-exp-edit=EXP001]').click();page.click('#cancelExpense');check('Cancel expense editing restores add mode',page.locator('#expenseSubmit').inner_text()=='+ Add expense');page.locator('[data-exp-edit=EXP001]').click();page.fill('#expenseAmount','4100');page.click('#expenseSubmit')
+    check('Editing expense recalculates totals',page.locator('#totalStat').inner_text()=='₹6,101.00')
+    page.locator('[data-exp-delete=ZERO]').click();page.click('#confirmCancel');check('Cancel delete preserves expense',page.locator('#expenseStat').inner_text()=='5');page.locator('[data-exp-delete=ZERO]').click();page.click('#confirmOK')
+    check('Deleting zero record updates count',page.locator('#expenseStat').inner_text()=='4')
+    page.locator('[data-person-delete=P1]').click()
+    check('Referenced participant removal prevented','Cannot remove' in page.locator('#personError').inner_text())
+    page.fill('#personName','Meera');page.click('#personSubmit')
+    check('Participant registration works',page.locator('#peopleStat').inner_text()=='5')
+    page.fill('#personName','meera');page.click('#personSubmit')
+    check('Duplicate participant name rejected','already registered' in page.locator('#personError').inner_text())
+    page.locator('[data-person-edit=P5]').click();page.click('#cancelPerson');check('Cancel participant editing restores add mode',page.locator('#personSubmit').inner_text()=='+ Add participant');page.locator('[data-person-edit=P5]').click();page.fill('#personName','Maya');page.click('#personSubmit')
+    check('Participant editing works','Maya' in page.locator('#peopleList').inner_text())
+    page.locator('[data-person-delete=P5]').click();page.click('#confirmOK')
+    check('Unused participant removal works',page.locator('#peopleStat').inner_text()=='4')
+    check('500 generated scenarios conserve paise and settle every balance',page.evaluate('''()=>{let seed=123456;const rand=n=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%n;};for(let k=0;k<500;k++){let n=2+rand(10),people=Array.from({length:n},(_,i)=>({id:'P'+(i+1),name:'P'+(i+1)})),expenses=[];for(let j=0;j<1+rand(25);j++){let beneficiaries=people.filter(()=>rand(3)>0).map(p=>p.id);if(!beneficiaries.length)beneficiaries=[people[0].id];expenses.push({payer:people[rand(n)].id,amount:rand(100001),beneficiaries});}let b=TripSplitter.balances({people,expenses}), t=TripSplitter.settlements(b),total=expenses.reduce((a,e)=>a+e.amount,0);if(b.reduce((a,x)=>a+x.net,0)!==0||b.reduce((a,x)=>a+x.share,0)!==total)return false;let remain=new Map(b.map(x=>[x.id,x.net]));for(let x of t){remain.set(x.from,remain.get(x.from)+x.amount);remain.set(x.to,remain.get(x.to)-x.amount);}if([...remain.values()].some(x=>x!==0)||t.length>n-1)return false;}return true;}'''))
+    page.click('#resetBtn');page.click('#confirmCancel');check('Cancel reset preserves trip',page.locator('#peopleStat').inner_text()=='4');page.click('#resetBtn');page.click('#confirmOK');check('Reset returns to empty trip',page.locator('#peopleStat').inner_text()=='0' and page.locator('#totalStat').inner_text()=='₹0.00')
+    page.click('#demoBtn');page.click('#demoBtn');page.click('#confirmCancel');check('Cancel replacing sample trip works',page.locator('#peopleStat').inner_text()=='4');page.click('#demoBtn');page.click('#confirmOK');check('Confirm replacing sample trip works',page.locator('#totalStat').inner_text()=='₹6,000.00');page.locator('[data-transfer]').first.click();page.fill('#personName','New guest');page.click('#personSubmit');page.click('#confirmCancel');check('Cancel change preserves paid marks',page.locator('#outstandingStat').inner_text()=='₹1,200.00' and page.locator('#peopleStat').inner_text()=='4');page.click('#personSubmit');page.click('#confirmOK');check('Confirmed change resets paid marks',page.locator('#outstandingStat').inner_text()=='₹2,600.00' and page.locator('#peopleStat').inner_text()=='5');page.set_viewport_size({'width':390,'height':844});check('Mobile layout fits viewport',page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+    page.set_viewport_size({'width':320,'height':700})
+    check('320px mobile layout fits viewport',page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+    with page.expect_download(timeout=5000) as result:
+        page.click('#csvBtn')
+    exported=Path(result.value.path()).read_text(encoding='utf-8-sig')
+    check('Actual CSV file download contains trip data',all(x in exported for x in ['Adventure activity','6000.00','New guest']))
+    page.click('#closeReport');page.click('#pdfBtn')
+    pdf=page.pdf(format='A4',print_background=True)
+    check('Chromium produces printable PDF bytes',pdf.startswith(b'%PDF-') and len(pdf)>1000)
+    page.click('#closePdf')
+    # New unequal-share workflow, starting with a clean sample trip.
+    page.set_viewport_size({'width':1366,'height':960})
+    page.click('#demoBtn');page.click('#confirmOK')
+    page.click('#headerAddExpense')
+    page.fill('#expenseTitle','Weighted dinner');page.fill('#expenseAmount','100.01');page.select_option('#expensePayer','P4')
+    for pid in ['P1','P2','P3']: page.locator('#beneficiaries input[value='+pid+']').check()
+    page.select_option('#splitMode','weights')
+    check('Weight fields only appear for selected beneficiaries',page.locator('#shareFields input').count()==3)
+    page.fill('#share-P1','2');page.fill('#share-P2','1');page.fill('#share-P3','1')
+    check('Weighted preview allocates exact total',all(x in page.locator('#sharePreview').inner_text() for x in ['Arun: ₹50.01','Rahul: ₹25.00','Kiran: ₹25.00','Total allocated: ₹100.01']))
+    page.locator('#beneficiaries input[value=P3]').uncheck();page.locator('#beneficiaries input[value=P3]').check()
+    check('Selected weights preserved while toggling beneficiaries',page.locator('#share-P1').input_value()=='2' and page.locator('#share-P3').input_value()=='1')
+    page.fill('#share-P1','0');page.click('#expenseSubmit');check('Zero weight rejected without saving','greater than 0' in page.locator('#expenseError').inner_text() and page.locator('#expenseStat').inner_text()=='3')
+    page.fill('#share-P1','2');page.click('#expenseSubmit')
+    check('Weighted expense saves and excludes payer',page.evaluate("TripSplitter.getState().expenses[3].splitMode")=='weights' and page.evaluate('TripSplitter.balances(TripSplitter.getState()).map(x=>x.net)')==[254999,-62500,-62500,-129999])
+    check('Form resets to equal split after saving',page.locator('#splitMode').input_value()=='equal' and page.locator('#shareFields input').count()==0)
+    page.locator('[data-exp-edit=EXP004]').click()
+    check('Editing restores weighted fields',page.locator('#splitMode').input_value()=='weights' and page.locator('#share-P1').input_value()=='2.00')
+    page.select_option('#splitMode','percent');page.fill('#share-P1','50');page.fill('#share-P2','30');page.fill('#share-P3','10');page.click('#expenseSubmit')
+    check('Incorrect percentage total rejected','exactly 100.00%' in page.locator('#expenseError').inner_text() and page.evaluate('TripSplitter.getState().expenses[3].splitMode')=='weights')
+    page.fill('#share-P3','20');check('Percentage preview reconciles to two decimals',all(x in page.locator('#sharePreview').inner_text() for x in ['Arun: ₹50.01','Rahul: ₹30.00','Kiran: ₹20.00']))
+    page.click('#expenseSubmit');check('Edited percentage expense replaces old expense',page.locator('#expenseStat').inner_text()=='4' and page.evaluate('TripSplitter.getState().expenses[3].splitMode')=='percent')
+    page.locator('[data-exp-edit=EXP004]').click();check('Percentage values restored for editing',page.locator('#share-P3').input_value()=='20.00');page.click('#cancelExpense')
+    page.fill('#expenseTitle','Single paisa');page.fill('#expenseAmount','0.01');page.select_option('#expensePayer','P3');page.locator('#beneficiaries input[value=P1]').check();page.locator('#beneficiaries input[value=P2]').check();page.select_option('#splitMode','percent');page.fill('#share-P1','10');page.fill('#share-P2','90');check('Largest remainder awarded one paisa correctly',all(x in page.locator('#sharePreview').inner_text() for x in ['Arun: ₹0.00','Rahul: ₹0.01']));page.click('#expenseSubmit')
+    check('Exact reconciliation visible in dashboard','Net sum: ₹0.00' in page.locator('#audit').inner_text())
+    page.click('#pdfBtn');check('PDF includes split modes and rounding rule',all(x in page.locator('#pdfPreviewBody').inner_text() for x in ['Percentages','largest fractional remainders','50.00%']));page.click('#closePdf')
+    with page.expect_download() as result: page.click('#csvBtn')
+    text=Path(result.value.path()).read_text(encoding='utf-8-sig');check('CSV includes unequal shares and algorithm rules',all(x in text for x in ['Percentages','50.00','Rounding rule','Greedy']));page.click('#closeReport')
+    if not embedded:
+        page.reload();check('Unequal expenses persist across reload',page.evaluate('TripSplitter.getState().expenses[3].splitMode')=='percent')
+    page.click('#listAddExpense');page.select_option('#splitMode','weights');page.click('#selectAll');page.set_viewport_size({'width':320,'height':700});check('Unequal-share fields fit 320px viewport',page.evaluate('document.documentElement.scrollWidth <= innerWidth') and page.locator('#expenseSubmit').is_visible())
+    check('No uncaught JavaScript errors',not errors)
+    browser.close()
+server.shutdown()
+print('\n'.join('PASS — '+x for x in checks));print(f'\n{len(checks)} checks passed.')
+if embedded: print('Embedded Chromium mode: external URL, real localStorage persistence across reload, and native print dialog not tested. CSV file download and PDF rendering tested. Firefox and Safari not installed.')
+(root/'browser-test-results.txt').write_text('\n'.join('PASS — '+x for x in checks)+f'\n\n{len(checks)} checks passed.\n',encoding='utf-8')
